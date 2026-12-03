@@ -700,7 +700,7 @@
           <div class="flex items-center gap-2 flex-wrap">
             <span class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
               <i data-lucide="wallet-cards" class="w-4 h-4 text-brand-500"></i>
-              <span>Filter Periode Omset:</span>
+              <span>Filter Periode Omset &amp; Laba:</span>
             </span>
 
             <!-- Tombol Mode Mutasi Bank -->
@@ -804,8 +804,8 @@
                 <i data-lucide="lock" class="w-2.5 h-2.5"></i> OWNER ONLY
               </span>
             </div>
-            <div class="flex items-center justify-between mb-2">
-              <span class="text-xs font-semibold text-emerald-900">Laba Bersih Riil Masuk CV</span>
+            <div class="flex items-center justify-between mb-2 pr-14">
+              <span id="kpi-profit-title" class="text-xs font-semibold text-emerald-900">Laba Bersih Riil Masuk CV</span>
             </div>
             <div id="kpi-profit" class="text-lg sm:text-2xl font-extrabold text-emerald-800">Rp 0</div>
             <div id="kpi-profit-sub" class="text-[11px] text-emerald-700 font-medium mt-1">Setelah operasional & nabung</div>
@@ -2977,11 +2977,15 @@
         <div class="flex items-center gap-2 flex-wrap">
           <div class="flex items-center gap-1.5 bg-slate-800 px-2 py-1 rounded-xl border border-slate-700">
             <span class="text-[10px] text-slate-400 font-medium">Periode:</span>
-            <select id="filter-rpt-period" onchange="renderCorporateFinancialReport()" class="bg-transparent text-xs font-bold text-white focus:outline-none cursor-pointer">
+            <select id="filter-rpt-period" onchange="onFinancialReportPeriodChange()" class="bg-transparent text-xs font-bold text-white focus:outline-none cursor-pointer">
               <option value="all" class="bg-slate-900 text-white">Semua Data Berjalan</option>
               <option value="this_month" class="bg-slate-900 text-white">Bulan Ini</option>
               <option value="today" class="bg-slate-900 text-white">Hari Ini</option>
             </select>
+          </div>
+          <div id="rpt-month-picker-wrap" class="hidden flex items-center gap-1.5 bg-slate-800 px-2 py-1 rounded-xl border border-emerald-500/60">
+            <span class="text-[10px] text-emerald-300 font-semibold">Bulan:</span>
+            <input type="month" id="filter-rpt-month-picker" onchange="onFinancialReportMonthPickerChange()" class="bg-transparent text-xs font-bold text-white focus:outline-none cursor-pointer [color-scheme:dark]">
           </div>
           <div class="flex items-center gap-1.5 bg-slate-800 px-2 py-1 rounded-xl border border-slate-700">
             <span class="text-[10px] text-slate-400 font-medium">Format:</span>
@@ -9507,6 +9511,17 @@ Terima kasih atas kerja samanya! 🙏🍞`;
       }
     }
 
+    function getDistinctReportMonths() {
+      const set = new Set();
+      const todayM = getTodayYMD().slice(0, 7);
+      if (todayM) set.add(todayM);
+      getTransactionsData().forEach(t => { if (t.date && t.date.length >= 7) set.add(t.date.slice(0, 7)); });
+      getExpensesData().forEach(e => { if (e.date && e.date.length >= 7) set.add(e.date.slice(0, 7)); });
+      getReturData().forEach(r => { if (r.date && r.date.length >= 7) set.add(r.date.slice(0, 7)); });
+      getPOSalesData().forEach(p => { if (p.date && p.date.length >= 7) set.add(p.date.slice(0, 7)); });
+      return [...set].sort().reverse();
+    }
+
     function populatePLPeriodDropdown() {
       const select = document.getElementById('pl-filter-period');
       if (!select) return;
@@ -9514,8 +9529,17 @@ Terima kasih atas kerja samanya! 🙏🍞`;
       const currentVal = select.value;
       const allPO = getPOSalesData();
       const distinctDates = [...new Set(allPO.map(p => p.date).filter(Boolean))].sort().reverse();
+      const distinctMonths = getDistinctReportMonths();
 
       let options = '';
+      if (distinctMonths.length > 0) {
+        options += '<optgroup label="LAPORAN PER BULAN (BULANAN)">';
+        distinctMonths.forEach(m => {
+          options += `<option value="month:${m}">📆 Bulan ${getMonthNameIndo(m)}</option>`;
+        });
+        options += '</optgroup>';
+      }
+
       if (distinctDates.length > 0) {
         options += '<optgroup label="PRE ORDER PABRIK">';
         distinctDates.forEach(d => {
@@ -9531,7 +9555,9 @@ Terima kasih atas kerja samanya! 🙏🍞`;
       options += `
         <optgroup label="PERIODE UMUM">
           <option value="all">Akumulasi Seluruh Pembukuan</option>
-          <option value="this_month">Bulan Ini (${new Date().toLocaleString('id-ID', { month: 'long' })})</option>
+          <option value="last_7_days">7 Hari Terakhir</option>
+          <option value="this_month">Bulan Ini (${getMonthNameIndo(getTodayYMD().slice(0, 7))})</option>
+          <option value="today">Hari Ini</option>
         </optgroup>
       `;
 
@@ -9677,15 +9703,13 @@ Terima kasih atas kerja samanya! 🙏🍞`;
 
       updateDashboardDatePillsHighlight(targetDashDate);
 
-      // 1. Dashboard Overall KPI (Total Omset & Keuangan Seluruh Pembukuan)
+      // 1. Dashboard Overall KPI (Total Omset & Kasbon Seluruh Pembukuan)
       let globalOmset = 0;
-      let globalKulakan = 0;
       let globalKasbonBelumLunas = 0;
       let globalCountKasbonUnpaid = 0;
 
       allTrx.forEach(t => {
         globalOmset += (t.totalAmount || 0);
-        globalKulakan += (t.totalFactoryCost || 0);
         if (t.paymentMethod === 'kasbon' && t.paymentStatus === 'belum_lunas') {
           const sisa = t.remainingAmount !== undefined ? Number(t.remainingAmount) : Math.max(0, (t.totalAmount || 0) - Number(t.downPayment || 0));
           globalKasbonBelumLunas += sisa;
@@ -9693,43 +9717,53 @@ Terima kasih atas kerja samanya! 🙏🍞`;
         }
       });
 
-      let globalExpCost = 0;
-      allExp.forEach(e => { if (e.category !== 'nabung') globalExpCost += (e.amount || 0); });
-      let globalWaste = 0;
-      allRet.forEach(r => { if (r.actionType === 'waste') globalWaste += (r.wasteHppAmount || 0); });
-      const globalGross = Math.max(0, globalOmset - globalKulakan - globalWaste);
-      const globalNet = globalGross - globalExpCost;
-
       // Update Card 1: TOTAL OMSET PENJUALAN (Akumulasi Tetap Selalu Ditampilkan)
       const kpiGlobalOmsetEl = document.getElementById('kpi-global-omset');
       const kpiGlobalOmsetSubEl = document.getElementById('kpi-global-omset-sub');
       if (kpiGlobalOmsetEl) kpiGlobalOmsetEl.innerText = formatRupiah(globalOmset);
       if (kpiGlobalOmsetSubEl) kpiGlobalOmsetSubEl.innerText = `Akumulasi ${allTrx.length} Transaksi Pembukuan`;
 
-      // 2. Hitung Omset Berdasarkan Mode Periode (Gaya Mutasi Bank: Per Hari, Per Minggu, Per Bulan, Semua)
+      // 2. Hitung Omset & Laba Bersih Berdasarkan Mode Periode (Per Hari, Per Minggu, Per Bulan, Seluruhnya)
+      let periodTrx = allTrx;
+      let periodExp = allExp;
+      let periodRet = allRet;
       let periodOmset = 0;
+      let periodKulakan = 0;
       let periodTrxCount = 0;
       let periodTitle = '';
       let periodSubtext = '';
+      let profitTitle = '';
       let badgeText = '';
       let isEstimateFromPO = false;
 
       if (currentDashboardPeriodMode === 'daily') {
-        const trxOnDate = allTrx.filter(t => t.date === targetDashDate);
-        periodTrxCount = trxOnDate.length;
-        trxOnDate.forEach(t => { periodOmset += (t.totalAmount || 0); });
+        periodTrx = allTrx.filter(t => t.date === targetDashDate);
+        periodExp = allExp.filter(e => e.date === targetDashDate);
+        periodRet = allRet.filter(r => r.date === targetDashDate);
+        periodTrxCount = periodTrx.length;
+        periodTrx.forEach(t => {
+          periodOmset += (t.totalAmount || 0);
+          periodKulakan += (t.totalFactoryCost || 0);
+        });
 
         // Estimasi dari PO Sales jika transaksi kasir belum diterbitkan pada tanggal ini
         if (periodOmset === 0) {
           const allPO = getPOSalesData().filter(p => p.date === targetDashDate);
           if (allPO.length > 0) {
             const products = getProductsData();
+            const salesList = getSalesData();
             allPO.forEach(po => {
+              const sales = salesList.find(s => s.id === po.salesId || s.name === po.salesName);
+              const tierId = (sales && sales.priceLevel) || po.salesTier || 'level1';
               if (po.items) {
-                Object.entries(po.items).forEach(([pId, qty]) => {
-                  const prod = products.find(p => p.id === pId);
-                  const price = prod ? (prod.price || prod.salePrice || 0) : 0;
-                  periodOmset += ((Number(qty) || 0) * price);
+                Object.entries(po.items).forEach(([pKey, qty]) => {
+                  const q = Number(qty) || 0;
+                  if (q <= 0) return;
+                  const prod = products.find(p => p.id === pKey || p.code === pKey || p.name === pKey || getProductStandardCode(p.name) === getProductStandardCode(pKey));
+                  const price = prod ? (typeof getProductPriceForSales === 'function' ? getProductPriceForSales(prod, tierId) : (prod.price || prod.salePrice || 0)) : 0;
+                  const fPrice = prod ? (prod.factoryPrice || 0) : 0;
+                  periodOmset += (q * price);
+                  periodKulakan += (q * fPrice);
                 });
               }
             });
@@ -9743,6 +9777,7 @@ Terima kasih atas kerja samanya! 🙏🍞`;
         const dayLabel = isToday ? 'Hari Ini' : (isTomorrow ? 'Besok' : (isYesterday ? 'Kemarin' : formatIndoDate(targetDashDate, false)));
 
         periodTitle = `Omset Penjualan (${dayLabel})`;
+        profitTitle = `Laba Bersih (${dayLabel})`;
         if (isEstimateFromPO) {
           periodSubtext = `Estimasi dari Pre-Order (PO) Sales (${formatIndoDate(targetDashDate, true)})`;
         } else {
@@ -9752,32 +9787,65 @@ Terima kasih atas kerja samanya! 🙏🍞`;
 
       } else if (currentDashboardPeriodMode === 'weekly') {
         const weekStart = addDaysYMD(targetDashDate, -6);
-        const trxWeekly = allTrx.filter(t => t.date && t.date >= weekStart && t.date <= targetDashDate);
-        periodTrxCount = trxWeekly.length;
-        trxWeekly.forEach(t => { periodOmset += (t.totalAmount || 0); });
+        periodTrx = allTrx.filter(t => t.date && t.date >= weekStart && t.date <= targetDashDate);
+        periodExp = allExp.filter(e => e.date && e.date >= weekStart && e.date <= targetDashDate);
+        periodRet = allRet.filter(r => r.date && r.date >= weekStart && r.date <= targetDashDate);
+        periodTrxCount = periodTrx.length;
+        periodTrx.forEach(t => {
+          periodOmset += (t.totalAmount || 0);
+          periodKulakan += (t.totalFactoryCost || 0);
+        });
 
         periodTitle = 'Omset Penjualan (7 Hari Terakhir)';
+        profitTitle = 'Laba Bersih (7 Hari Terakhir)';
         periodSubtext = `Periode ${formatIndoDate(weekStart, false)} s/d ${formatIndoDate(targetDashDate, false)} (${periodTrxCount} Trx)`;
         badgeText = `7 Hari: ${formatIndoDate(weekStart, false)} - ${formatIndoDate(targetDashDate, false)}`;
 
       } else if (currentDashboardPeriodMode === 'monthly') {
-        const trxMonthly = allTrx.filter(t => t.date && t.date.startsWith(targetMonth));
-        periodTrxCount = trxMonthly.length;
-        trxMonthly.forEach(t => { periodOmset += (t.totalAmount || 0); });
+        periodTrx = allTrx.filter(t => t.date && t.date.startsWith(targetMonth));
+        periodExp = allExp.filter(e => e.date && e.date.startsWith(targetMonth));
+        periodRet = allRet.filter(r => r.date && r.date.startsWith(targetMonth));
+        periodTrxCount = periodTrx.length;
+        periodTrx.forEach(t => {
+          periodOmset += (t.totalAmount || 0);
+          periodKulakan += (t.totalFactoryCost || 0);
+        });
 
         const monthName = getMonthNameIndo(targetMonth);
         periodTitle = `Omset Bulan ${monthName}`;
+        profitTitle = `Laba Bersih (${monthName})`;
         periodSubtext = `Total ${periodTrxCount} Transaksi pada bulan ${monthName}`;
         badgeText = `Bulan ${monthName}`;
 
       } else {
         // Mode 'all'
-        periodOmset = globalOmset;
+        periodTrx = allTrx;
+        periodExp = allExp;
+        periodRet = allRet;
         periodTrxCount = allTrx.length;
+        allTrx.forEach(t => {
+          periodOmset += (t.totalAmount || 0);
+          periodKulakan += (t.totalFactoryCost || 0);
+        });
         periodTitle = 'Total Omset Seluruh Pembukuan';
+        profitTitle = 'Total Laba Bersih Riil CV';
         periodSubtext = `Akumulasi Seluruh ${allTrx.length} Transaksi`;
         badgeText = 'Semua Periode Transaksi';
       }
+
+      // Hitung Laba Bersih Periode Aktif (Mengikuti Filter Per Hari / Per Minggu / Per Bulan / Seluruhnya)
+      let periodWaste = 0;
+      periodRet.forEach(r => { if (r.actionType === 'waste') periodWaste += (r.wasteHppAmount || 0); });
+      let periodOperasional = 0;
+      let periodNabung = 0;
+      periodExp.forEach(e => {
+        const amt = e.amount || 0;
+        if (e.category === 'nabung') periodNabung += amt;
+        else periodOperasional += amt;
+      });
+      const periodGross = Math.max(0, periodOmset - periodKulakan - periodWaste);
+      const periodNet = periodGross - periodOperasional - periodNabung;
+      const periodMarginPct = periodOmset > 0 ? Math.round((periodNet / periodOmset) * 100) : 0;
 
       // Update Card 2: OMSET PERIODE MUTASI
       const kpiOmsetEl = document.getElementById('kpi-omset');
@@ -9794,18 +9862,35 @@ Terima kasih atas kerja samanya! 🙏🍞`;
       if (kpiKasbonEl) kpiKasbonEl.innerText = formatRupiah(globalKasbonBelumLunas);
       const kpiKasbonSubEl = document.getElementById('kpi-kasbon-sub');
       if (kpiKasbonSubEl) kpiKasbonSubEl.innerText = `${globalCountKasbonUnpaid} nota tempo berjalan`;
+
+      // Update Card 4: LABA BERSIH RIIL (Dinamis sesuai pilihan filter periode)
       const kpiProfitEl = document.getElementById('kpi-profit');
-      if (kpiProfitEl) kpiProfitEl.innerText = (globalNet < 0 ? '-' : '') + formatRupiah(Math.abs(globalNet));
+      const kpiProfitTitleEl = document.getElementById('kpi-profit-title');
+      const kpiProfitSubEl = document.getElementById('kpi-profit-sub');
+      if (kpiProfitTitleEl) kpiProfitTitleEl.innerText = profitTitle;
+      if (kpiProfitEl) {
+        kpiProfitEl.innerText = (periodNet < 0 ? '-' : '') + formatRupiah(Math.abs(periodNet));
+        kpiProfitEl.className = `text-lg sm:text-2xl font-extrabold ${periodNet < 0 ? 'text-rose-700' : 'text-emerald-800'}`;
+      }
+      if (kpiProfitSubEl) {
+        if (isEstimateFromPO) {
+          kpiProfitSubEl.innerText = `Estimasi PO • Stlh ops & nabung`;
+        } else {
+          kpiProfitSubEl.innerText = `Margin ${periodMarginPct}% • Stlh ops & nabung`;
+        }
+      }
 
       // -------------------------------------------------------------
-      // EXECUTIVE P&L STATEMENT (DAPAT DIFILTER PER PRE ORDER)
+      // EXECUTIVE P&L STATEMENT (DAPAT DIFILTER PER PRE ORDER / PER BULAN / UMUM)
       // -------------------------------------------------------------
       const filterMode = document.getElementById('pl-filter-period')?.value || 'all';
       let trxList = allTrx;
       let expenses = allExp;
       let returList = allRet;
       let isPreOrder = false;
+      let isMonthlyPL = false;
       let targetPODate = '';
+      let targetMonthPL = '';
 
       if (filterMode.startsWith('po:')) {
         isPreOrder = true;
@@ -9813,11 +9898,23 @@ Terima kasih atas kerja samanya! 🙏🍞`;
         trxList = allTrx.filter(t => t.date === targetPODate);
         expenses = allExp.filter(e => e.date === targetPODate);
         returList = allRet.filter(r => r.date === targetPODate);
-      } else if (filterMode === 'this_month') {
-        const curM = getTodayYMD().slice(0, 7);
-        trxList = allTrx.filter(t => t.date && t.date.startsWith(curM));
-        expenses = allExp.filter(e => e.date && e.date.startsWith(curM));
-        returList = allRet.filter(r => r.date && r.date.startsWith(curM));
+      } else if (filterMode.startsWith('month:') || filterMode === 'this_month') {
+        isMonthlyPL = true;
+        targetMonthPL = filterMode.startsWith('month:') ? filterMode.split(':')[1] : getTodayYMD().slice(0, 7);
+        trxList = allTrx.filter(t => t.date && t.date.startsWith(targetMonthPL));
+        expenses = allExp.filter(e => e.date && e.date.startsWith(targetMonthPL));
+        returList = allRet.filter(r => r.date && r.date.startsWith(targetMonthPL));
+      } else if (filterMode === 'last_7_days') {
+        const wStart = addDaysYMD(getTodayYMD(), -6);
+        const wEnd = getTodayYMD();
+        trxList = allTrx.filter(t => t.date && t.date >= wStart && t.date <= wEnd);
+        expenses = allExp.filter(e => e.date && e.date >= wStart && e.date <= wEnd);
+        returList = allRet.filter(r => r.date && r.date >= wStart && r.date <= wEnd);
+      } else if (filterMode === 'today') {
+        const td = getTodayYMD();
+        trxList = allTrx.filter(t => t.date === td);
+        expenses = allExp.filter(e => e.date === td);
+        returList = allRet.filter(r => r.date === td);
       }
 
       let totalOmset = 0;
@@ -9895,6 +9992,15 @@ Terima kasih atas kerja samanya! 🙏🍞`;
               </span>
             `;
           }
+        } else if (isMonthlyPL) {
+          scopeBanner.classList.remove('hidden');
+          scopeText.innerText = `Laporan Laba Rugi Bulanan: ${getMonthNameIndo(targetMonthPL)}`;
+          scopeSub.innerText = `${trxList.length} Transaksi Drop Sales • ${totalPcs.toLocaleString('id-ID')} Pcs Roti • Modal Pabrik: ${formatRupiah(totalKulakan)}`;
+          scopeAction.innerHTML = `
+            <span class="text-[11px] font-bold text-amber-900 bg-white/80 px-2 py-0.5 rounded border border-amber-300">
+              ${expenses.length} Catatan Biaya (${formatRupiah(totalOperasionalBeban)})
+            </span>
+          `;
         } else {
           scopeBanner.classList.add('hidden');
         }
@@ -9908,31 +10014,87 @@ Terima kasih atas kerja samanya! 🙏🍞`;
       if (dateEl && targetDate) dateEl.value = targetDate;
     }
 
+    function syncFinancialReportMonthPicker() {
+      const select = document.getElementById('filter-rpt-period');
+      const wrap = document.getElementById('rpt-month-picker-wrap');
+      const picker = document.getElementById('filter-rpt-month-picker');
+      if (!select || !wrap || !picker) return;
+
+      const val = select.value || '';
+      if (val.startsWith('month:') || val === 'this_month' || val === 'pick_month') {
+        wrap.classList.remove('hidden');
+        const m = val.startsWith('month:') ? val.split(':')[1] : (picker.value || getTodayYMD().slice(0, 7));
+        if (picker.value !== m) picker.value = m;
+      } else {
+        wrap.classList.add('hidden');
+      }
+    }
+
+    function onFinancialReportPeriodChange() {
+      const select = document.getElementById('filter-rpt-period');
+      const picker = document.getElementById('filter-rpt-month-picker');
+      if (select && select.value === 'pick_month') {
+        const fallbackMonth = (picker && picker.value) || getTodayYMD().slice(0, 7);
+        populateFinancialReportPeriods('month:' + fallbackMonth);
+      }
+      syncFinancialReportMonthPicker();
+      renderCorporateFinancialReport();
+    }
+
+    function onFinancialReportMonthPickerChange() {
+      const picker = document.getElementById('filter-rpt-month-picker');
+      if (!picker || !picker.value) return;
+      populateFinancialReportPeriods('month:' + picker.value);
+      syncFinancialReportMonthPicker();
+      renderCorporateFinancialReport();
+    }
+
     function populateFinancialReportPeriods(selectedPeriod) {
       const select = document.getElementById('filter-rpt-period');
       if (!select) return;
 
       const allPO = getPOSalesData();
+      const allTrx = getTransactionsData();
       const distinctDates = [...new Set(allPO.map(p => p.date).filter(Boolean))].sort().reverse();
+      const distinctMonths = getDistinctReportMonths();
+
+      if (selectedPeriod && selectedPeriod.startsWith('month:')) {
+        const chosenM = selectedPeriod.split(':')[1];
+        if (chosenM && !distinctMonths.includes(chosenM)) {
+          distinctMonths.push(chosenM);
+          distinctMonths.sort().reverse();
+        }
+      }
 
       let options = '';
+      if (distinctMonths.length > 0) {
+        options += '<optgroup label="LAPORAN PER BULAN (CETAK BULANAN)" class="bg-slate-900 text-white">';
+        distinctMonths.forEach(m => {
+          const trxCount = allTrx.filter(t => t.date && t.date.startsWith(m)).length;
+          options += `<option value="month:${m}" class="bg-slate-900 text-white">📆 Bulan ${getMonthNameIndo(m)} (${trxCount} Trx)</option>`;
+        });
+        options += '<option value="pick_month" class="bg-slate-900 text-white">📅 Pilih Bulan Lainnya...</option>';
+        options += '</optgroup>';
+      }
+
       if (distinctDates.length > 0) {
-        options += '<optgroup label="PRE ORDER PABRIK">';
+        options += '<optgroup label="PRE ORDER PABRIK" class="bg-slate-900 text-white">';
         distinctDates.forEach(d => {
           const pos = allPO.filter(p => p.date === d);
           let pcs = 0;
           pos.forEach(p => { if (p.items) Object.values(p.items).forEach(q => pcs += Number(q) || 0); });
           const isLatest = d === currentPODate;
-          options += `<option value="po:${d}">${isLatest ? '⭐ ' : ''}Pre Order ${formatIndoDate(d)} (${pos.length} Sales / ${pcs.toLocaleString('id-ID')} Pcs)</option>`;
+          options += `<option value="po:${d}" class="bg-slate-900 text-white">${isLatest ? '⭐ ' : ''}Pre Order ${formatIndoDate(d)} (${pos.length} Sales / ${pcs.toLocaleString('id-ID')} Pcs)</option>`;
         });
         options += '</optgroup>';
       }
 
       options += `
-        <optgroup label="PERIODE AKUMULASI">
-          <option value="all">Semua Data Berjalan</option>
-          <option value="this_month">Bulan Ini</option>
-          <option value="today">Hari Ini</option>
+        <optgroup label="PERIODE AKUMULASI" class="bg-slate-900 text-white">
+          <option value="all" class="bg-slate-900 text-white">Semua Data Berjalan</option>
+          <option value="last_7_days" class="bg-slate-900 text-white">7 Hari Terakhir</option>
+          <option value="this_month" class="bg-slate-900 text-white">Bulan Ini (${getMonthNameIndo(getTodayYMD().slice(0, 7))})</option>
+          <option value="today" class="bg-slate-900 text-white">Hari Ini</option>
         </optgroup>
       `;
 
@@ -9946,6 +10108,7 @@ Terima kasih atas kerja samanya! 🙏🍞`;
       } else {
         select.value = 'all';
       }
+      syncFinancialReportMonthPicker();
     }
 
     function openFinancialReportModal(initialPeriod) {
@@ -9988,7 +10151,9 @@ Terima kasih atas kerja samanya! 🙏🍞`;
       let expList = getExpensesData();
       let retList = getReturData();
       let isPreOrder = false;
+      let isMonthly = false;
       let targetPODate = '';
+      let targetMonthStr = '';
 
       if (period.startsWith('po:')) {
         isPreOrder = true;
@@ -10008,6 +10173,24 @@ Terima kasih atas kerja samanya! 🙏🍞`;
           docScopeNote.classList.remove('hidden');
           docScopeNote.innerText = `Akumulasi: ${trxList.length} Transaksi Drop Sales • Total Muatan: ${totalPcs.toLocaleString('id-ID')} Pcs Roti`;
         }
+      } else if (period.startsWith('month:') || period === 'this_month') {
+        isMonthly = true;
+        targetMonthStr = period.startsWith('month:') ? period.split(':')[1] : currentMonth;
+        trxList = trxList.filter(t => t.date && t.date.startsWith(targetMonthStr));
+        expList = expList.filter(e => e.date && e.date.startsWith(targetMonthStr));
+        retList = retList.filter(r => r.date && r.date.startsWith(targetMonthStr));
+
+        let totalMonthPcs = 0;
+        trxList.forEach(t => { totalMonthPcs += (t.totalQty || 0); });
+        const monthLabel = getMonthNameIndo(targetMonthStr);
+
+        if (docTitleEl) docTitleEl.innerText = `LAPORAN KEUANGAN & LABA RUGI BULANAN`;
+        if (docNoEl) docNoEl.innerText = `AF68/KEU-BLN/${targetMonthStr.replace('-', '/')}/${String(Date.now()).slice(-4)}`;
+        if (docPeriodEl) docPeriodEl.innerText = `Periode: Bulan ${monthLabel} (01 s/d Akhir Bulan)`;
+        if (docScopeNote) {
+          docScopeNote.classList.remove('hidden');
+          docScopeNote.innerText = `Akumulasi Bulanan (${monthLabel}): ${trxList.length} Transaksi Drop Sales • Total Muatan: ${totalMonthPcs.toLocaleString('id-ID')} Pcs Roti`;
+        }
       } else {
         if (docTitleEl) docTitleEl.innerText = 'LAPORAN KEUANGAN, BEBAN OPERASIONAL & LABA RUGI';
         if (docNoEl) docNoEl.innerText = `AF68/KEU/${year}/${String(new Date().getMonth() + 1).padStart(2, '0')}/${String(Date.now()).slice(-4)}`;
@@ -10018,11 +10201,12 @@ Terima kasih atas kerja samanya! 🙏🍞`;
           expList = expList.filter(e => e.date === today);
           retList = retList.filter(r => r.date === today);
           if (docPeriodEl) docPeriodEl.innerText = `Periode: Hari Ini (${formatIndoDate(today)})`;
-        } else if (period === 'this_month') {
-          trxList = trxList.filter(t => t.date && t.date.startsWith(currentMonth));
-          expList = expList.filter(e => e.date && e.date.startsWith(currentMonth));
-          retList = retList.filter(r => r.date && r.date.startsWith(currentMonth));
-          if (docPeriodEl) docPeriodEl.innerText = `Periode: Bulan ${new Date().toLocaleString('id-ID', { month: 'long', year: 'numeric' })}`;
+        } else if (period === 'last_7_days') {
+          const wStart = addDaysYMD(today, -6);
+          trxList = trxList.filter(t => t.date && t.date >= wStart && t.date <= today);
+          expList = expList.filter(e => e.date && e.date >= wStart && e.date <= today);
+          retList = retList.filter(r => r.date && r.date >= wStart && r.date <= today);
+          if (docPeriodEl) docPeriodEl.innerText = `Periode: 7 Hari Terakhir (${formatIndoDate(wStart)} s/d ${formatIndoDate(today)})`;
         } else {
           if (docPeriodEl) docPeriodEl.innerText = `Periode: Pembukuan Berjalan s/d ${formatIndoDate(today)}`;
         }
@@ -10090,54 +10274,82 @@ Terima kasih atas kerja samanya! 🙏🍞`;
 
       // Piutang Kasbon Info
       const allTrx = getTransactionsData();
-      const unpaidKasbon = (isPreOrder ? trxList : allTrx).filter(t => t.paymentMethod === 'kasbon' && t.paymentStatus === 'belum_lunas');
+      const unpaidKasbon = (isPreOrder || isMonthly ? trxList : allTrx).filter(t => t.paymentMethod === 'kasbon' && t.paymentStatus === 'belum_lunas');
       let kasbonTotal = 0;
       unpaidKasbon.forEach(t => kasbonTotal += (t.totalAmount || 0));
       setTxt('rpt-kasbon-total', formatRupiah(kasbonTotal));
       const kasbonDescEl = document.getElementById('rpt-kasbon-desc');
       if (kasbonDescEl) {
-        kasbonDescEl.innerText = isPreOrder 
-          ? `Terdiri dari ${unpaidKasbon.length} nota kasbon tempo yang diterbitkan pada Pre Order ini.`
-          : `Terdiri dari ${unpaidKasbon.length} nota kasbon tempo yang masih berjalan (piutang usaha aktif).`;
+        if (isPreOrder) {
+          kasbonDescEl.innerText = `Terdiri dari ${unpaidKasbon.length} nota kasbon tempo yang diterbitkan pada Pre Order ini.`;
+        } else if (isMonthly) {
+          kasbonDescEl.innerText = `Terdiri dari ${unpaidKasbon.length} nota kasbon tempo yang diterbitkan pada bulan ${getMonthNameIndo(targetMonthStr)}.`;
+        } else {
+          kasbonDescEl.innerText = `Terdiri dari ${unpaidKasbon.length} nota kasbon tempo yang masih berjalan (piutang usaha aktif).`;
+        }
       }
 
       // -------------------------------------------------------------
-      // SECTION SALES BREAKDOWN (KHUSUS PRE ORDER DI FORMAT LENGKAP)
+      // SECTION SALES BREAKDOWN (PRE ORDER & BULANAN DI FORMAT LENGKAP)
       // -------------------------------------------------------------
       const salesSection = document.getElementById('rpt-sales-section');
       if (salesSection) {
-        if (layout === 'full' && isPreOrder) {
+        if (layout === 'full' && (isPreOrder || isMonthly)) {
           salesSection.classList.remove('hidden');
+
+          let salesRows = [];
+          if (isMonthly) {
+            const bySales = {};
+            trxList.forEach(t => {
+              const key = t.salesId || t.salesName || 'Sales';
+              if (!bySales[key]) {
+                bySales[key] = { salesName: t.salesName || 'Sales', tierName: t.tierName || '-', count: 0, totalQty: 0, totalAmount: 0, totalFactoryCost: 0 };
+              }
+              bySales[key].count += 1;
+              bySales[key].totalQty += (t.totalQty || 0);
+              bySales[key].totalAmount += (t.totalAmount || 0);
+              bySales[key].totalFactoryCost += (t.totalFactoryCost || 0);
+            });
+            salesRows = Object.values(bySales).sort((a, b) => b.totalAmount - a.totalAmount);
+          } else {
+            salesRows = trxList;
+          }
+
           const salesCountEl = document.getElementById('rpt-sales-count');
-          if (salesCountEl) salesCountEl.innerText = `${trxList.length} Tim Sales`;
+          if (salesCountEl) salesCountEl.innerText = `${salesRows.length} Tim Sales`;
 
           const salesTbody = document.getElementById('rpt-sales-tbody');
           const salesTfoot = document.getElementById('rpt-sales-tfoot');
           if (salesTbody) {
-            salesTbody.innerHTML = trxList.map((t, idx) => {
-              const omset = t.totalAmount || 0;
-              const kulakan = t.totalFactoryCost || 0;
-              const laba = omset - kulakan;
-              const margin = omset > 0 ? ((laba / omset) * 100).toFixed(1) : 0;
-              const qty = t.totalQty || 0;
-              return `
-                <tr class="hover:bg-slate-50">
-                  <td class="border border-slate-300 py-1 px-1.5 text-center text-slate-500 font-mono">${idx + 1}</td>
-                  <td class="border border-slate-300 py-1 px-2 font-bold text-slate-900">${escapeHtml(t.salesName || 'Sales')}</td>
-                  <td class="border border-slate-300 py-1 px-2 text-slate-600">${escapeHtml(t.tierName || '-')}</td>
-                  <td class="border border-slate-300 py-1 px-2 text-right font-bold text-slate-800">${qty.toLocaleString('id-ID')} pcs</td>
-                  <td class="border border-slate-300 py-1 px-2 text-right font-semibold text-slate-900">${formatRupiah(omset)}</td>
-                  <td class="border border-slate-300 py-1 px-2 text-right text-slate-600">${formatRupiah(kulakan)}</td>
-                  <td class="border border-slate-300 py-1 px-2 text-right font-black text-amber-900">${formatRupiah(laba)}</td>
-                  <td class="border border-slate-300 py-1 px-1.5 text-center font-bold text-slate-700">${margin}%</td>
-                </tr>
-              `;
-            }).join('');
+            if (salesRows.length === 0) {
+              salesTbody.innerHTML = '<tr><td colspan="8" class="border border-slate-300 py-2.5 text-center text-slate-400">Tidak ada transaksi penjualan tercatat pada periode ini.</td></tr>';
+            } else {
+              salesTbody.innerHTML = salesRows.map((t, idx) => {
+                const omset = t.totalAmount || 0;
+                const kulakan = t.totalFactoryCost || 0;
+                const laba = omset - kulakan;
+                const margin = omset > 0 ? ((laba / omset) * 100).toFixed(1) : 0;
+                const qty = t.totalQty || 0;
+                const tierInfo = isMonthly ? `${t.tierName || '-'} (${t.count}x)` : (t.tierName || '-');
+                return `
+                  <tr class="hover:bg-slate-50">
+                    <td class="border border-slate-300 py-1 px-1.5 text-center text-slate-500 font-mono">${idx + 1}</td>
+                    <td class="border border-slate-300 py-1 px-2 font-bold text-slate-900">${escapeHtml(t.salesName || 'Sales')}</td>
+                    <td class="border border-slate-300 py-1 px-2 text-slate-600">${escapeHtml(tierInfo)}</td>
+                    <td class="border border-slate-300 py-1 px-2 text-right font-bold text-slate-800">${qty.toLocaleString('id-ID')} pcs</td>
+                    <td class="border border-slate-300 py-1 px-2 text-right font-semibold text-slate-900">${formatRupiah(omset)}</td>
+                    <td class="border border-slate-300 py-1 px-2 text-right text-slate-600">${formatRupiah(kulakan)}</td>
+                    <td class="border border-slate-300 py-1 px-2 text-right font-black text-amber-900">${formatRupiah(laba)}</td>
+                    <td class="border border-slate-300 py-1 px-1.5 text-center font-bold text-slate-700">${margin}%</td>
+                  </tr>
+                `;
+              }).join('');
+            }
           }
           if (salesTfoot) {
             salesTfoot.innerHTML = `
               <tr class="bg-slate-100 font-bold text-slate-900">
-                <td colspan="3" class="border border-slate-300 py-1.5 px-2 text-right font-black">TOTAL PRE ORDER:</td>
+                <td colspan="3" class="border border-slate-300 py-1.5 px-2 text-right font-black">${isMonthly ? 'TOTAL BULANAN:' : 'TOTAL PRE ORDER:'}</td>
                 <td class="border border-slate-300 py-1.5 px-2 text-right font-black">${totalQty.toLocaleString('id-ID')} pcs</td>
                 <td class="border border-slate-300 py-1.5 px-2 text-right font-black text-emerald-800">${formatRupiah(totalOmset)}</td>
                 <td class="border border-slate-300 py-1.5 px-2 text-right font-black text-rose-800">${formatRupiah(totalKulakan)}</td>
